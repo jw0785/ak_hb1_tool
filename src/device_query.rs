@@ -1,42 +1,53 @@
-//! Typed reads. Everything about the HB1's reply formats is decoded here;
-//! callers only ever see numbers and strings.
+//! Typed reads. Everything about the HB1's reply formats is decoded here or in settings.rs;
+//! callers only ever see typed values.
 
 use crate::gaia::{reply_value, Link};
+use crate::settings::*;
 
-// A&K's own keys: reply value is ASCII text.
+// A&K's read-only keys: reply value is ASCII text.
 const KEY_BATTERY: u16 = 0x0020; // "L100R100"
 const KEY_FIRMWARE: u16 = 0x0025; // "01.00"
 const KEY_MODEL: u16 = 0x0026; // "HB1"
 const KEY_CODEC: u16 = 0x0046; // "LDAC"
-const KEY_VOLUME: u16 = 0x0054; // "016"
 
 // Stock Qualcomm GAIA status commands: reply value is binary.
 const GET_CURRENT_RSSI: u16 = 0x0301; // signed byte, dBm
 const GET_CURRENT_BATTERY_LEVEL: u16 = 0x0302; // big-endian u16, mV
 
 /// Everything the status table shows. None = the HB1 didn't answer or the reply didn't parse.
-#[derive(Default)]
 pub struct Status {
     pub model: Option<String>,
     pub firmware: Option<String>,
     pub codec: Option<String>,
-    pub volume: Option<u8>,
+    pub rssi_dbm: Option<i8>,
+    pub priority: Option<InputPriority>,
+    pub usb_class: Option<UsbAudioClass>,
+    pub volume: Option<Volume>,
     pub battery_pct: Option<u8>,
     pub battery_mv: Option<u16>,
-    pub rssi_dbm: Option<i8>,
+    pub charging: Option<ChargingMode>,
+    pub car_mode: Option<CarMode>,
+    pub auto_off: Option<AutoPowerOff>,
+    pub dac_filter: Option<DacFilter>,
 }
 
 impl Status {
     /// Names of the values that could not be read.
     pub fn missing(&self) -> Vec<&'static str> {
         [
-            ("model", self.model.is_none()),
-            ("firmware", self.firmware.is_none()),
-            ("codec", self.codec.is_none()),
-            ("volume", self.volume.is_none()),
-            ("battery", self.battery_pct.is_none()),
-            ("battery mV", self.battery_mv.is_none()),
-            ("signal", self.rssi_dbm.is_none()),
+            ("Model", self.model.is_none()),
+            ("Firmware", self.firmware.is_none()),
+            ("Codec", self.codec.is_none()),
+            ("Signal", self.rssi_dbm.is_none()),
+            ("Input Priority", self.priority.is_none()),
+            ("USB Audio Class", self.usb_class.is_none()),
+            ("Volume", self.volume.is_none()),
+            ("Battery", self.battery_pct.is_none()),
+            ("Battery mV", self.battery_mv.is_none()),
+            ("Charging Mode", self.charging.is_none()),
+            ("Car Mode", self.car_mode.is_none()),
+            ("Auto Power Off", self.auto_off.is_none()),
+            ("DAC Filter", self.dac_filter.is_none()),
         ]
         .into_iter()
         .filter_map(|(name, missing)| missing.then_some(name))
@@ -50,12 +61,22 @@ pub fn read_status(link: &mut Link) -> Status {
         model: read_text(link, KEY_MODEL),
         firmware: read_text(link, KEY_FIRMWARE),
         codec: read_text(link, KEY_CODEC),
-        volume: read_text(link, KEY_VOLUME).and_then(|t| parse_volume(&t)),
+        rssi_dbm: read_bytes(link, GET_CURRENT_RSSI).and_then(|v| v.first().map(|&b| b as i8)),
+        priority: read_setting(link),
+        usb_class: read_setting(link),
+        volume: read_setting(link),
         battery_pct: read_text(link, KEY_BATTERY).and_then(|t| parse_battery(&t)),
         battery_mv: read_bytes(link, GET_CURRENT_BATTERY_LEVEL)
             .and_then(|v| Some(u16::from_be_bytes([*v.first()?, *v.get(1)?]))),
-        rssi_dbm: read_bytes(link, GET_CURRENT_RSSI).and_then(|v| v.first().map(|&b| b as i8)),
+        charging: read_setting(link),
+        car_mode: read_setting(link),
+        auto_off: read_setting(link),
+        dac_filter: read_setting(link),
     }
+}
+
+pub fn read_setting<S: Setting>(link: &mut Link) -> Option<S> {
+    S::decode(&read_text(link, S::READ_KEY)?)
 }
 
 fn read_bytes(link: &mut Link, cmd: u16) -> Option<Vec<u8>> {
@@ -65,11 +86,6 @@ fn read_bytes(link: &mut Link, cmd: u16) -> Option<Vec<u8>> {
 
 fn read_text(link: &mut Link, cmd: u16) -> Option<String> {
     String::from_utf8(read_bytes(link, cmd)?).ok()
-}
-
-/// "016" -> 16
-pub fn parse_volume(text: &str) -> Option<u8> {
-    text.parse().ok()
 }
 
 /// "L100R100" -> 100. The HB1 has one battery; A&K's earbud-style format reports it as L and R.

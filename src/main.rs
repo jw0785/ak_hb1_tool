@@ -3,6 +3,7 @@ mod device_control;
 mod device_finder;
 mod device_query;
 mod gaia;
+mod settings;
 mod ui_shell;
 
 use std::process::ExitCode;
@@ -30,7 +31,7 @@ fn main() -> ExitCode {
     }
 }
 
-/// Find -> connect -> apply changes -> read status -> show it.
+/// Find -> connect -> apply changes -> (power off | read status -> show it).
 fn run(args: &cli::Args) -> Result<(), String> {
     ui_shell::banner();
 
@@ -57,10 +58,16 @@ fn run(args: &cli::Args) -> Result<(), String> {
     let mut link = gaia::Link::connect(bt_addr)?;
     ui_shell::connected();
 
-    if let Some(level) = args.volume {
-        let level = device_control::set_volume(&mut link, level)
-            .map_err(|e| format!("volume not set: {e}"))?;
-        ui_shell::volume_set(level);
+    for &change in &args.changes {
+        let confirmed = device_control::apply(&mut link, change)
+            .map_err(|e| format!("{} not set: {e}", ui_shell::setting_name(&change)))?;
+        ui_shell::changed(&confirmed);
+    }
+
+    if args.power_off {
+        device_control::power_off(&mut link).map_err(|e| format!("power off failed: {e}"))?;
+        ui_shell::powered_off();
+        return Ok(());
     }
 
     let status = device_query::read_status(&mut link);

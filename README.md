@@ -4,4 +4,4 @@ tested on 1.0.0 firmware
 
 ## limitation
 
-currently it can only control the volume
+only 1 control connection at a time, close phone apps before using this util on pc.
