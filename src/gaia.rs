@@ -22,6 +22,8 @@ const VENDOR: [u8; 2] = [0x00, 0x0a];
 const ACK: u16 = 0x8000;
 /// Sent by the HB1 when a client connects; the Android app answers it with 0x9005 [01].
 const HELLO: u16 = 0x1005;
+/// Event notification, pushed unprompted; the payload starts with the event id.
+const EVENT: u16 = 0x4003;
 
 /// How long one recv() blocks before we re-check the deadline.
 const RECV_SLICE_MS: u32 = 200;
@@ -38,6 +40,8 @@ pub struct Link {
     sock: SOCKET,
     buf: Vec<u8>,
     open: bool,
+    /// EVENT payloads seen while waiting for replies.
+    events: Vec<Vec<u8>>,
 }
 
 impl Link {
@@ -53,7 +57,7 @@ impl Link {
                 }
             };
             // From here on, Drop closes the socket and balances WSAStartup.
-            let link = Link { sock, buf: Vec::new(), open: true };
+            let link = Link { sock, buf: Vec::new(), open: true, events: Vec::new() };
 
             let mut addr: SOCKADDR_BTH = mem::zeroed();
             addr.addressFamily = AF_BTH as u16;
@@ -70,8 +74,8 @@ impl Link {
         }
     }
 
-    /// Sends `cmd` and waits for its reply (`cmd | 0x8000`), skipping anything else the HB1
-    /// sends meanwhile, such as volume reports from the knob.
+    /// Sends `cmd` and waits for its reply (`cmd | 0x8000`). Events are kept for `take_events`;
+    /// anything else the HB1 sends meanwhile, such as volume reports from the knob, is skipped.
     pub fn request(&mut self, cmd: u16, payload: &[u8]) -> Option<Frame> {
         self.send(cmd, payload);
         let deadline = Instant::now() + REPLY_TIMEOUT;
@@ -79,6 +83,8 @@ impl Link {
             while let Some(frame) = self.next_frame() {
                 if frame.cmd == HELLO {
                     self.send(HELLO | ACK, &[0x01]);
+                } else if frame.cmd == EVENT {
+                    self.events.push(frame.payload);
                 } else if frame.cmd == cmd | ACK {
                     return Some(frame);
                 }
@@ -87,6 +93,11 @@ impl Link {
                 return None;
             }
         }
+    }
+
+    /// EVENT payloads received since the last call, oldest first.
+    pub fn take_events(&mut self) -> Vec<Vec<u8>> {
+        return mem::take(&mut self.events);
     }
 
     fn send(&self, cmd: u16, payload: &[u8]) {
