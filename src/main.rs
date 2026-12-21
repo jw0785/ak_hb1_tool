@@ -89,13 +89,33 @@ fn run(args: &cli::Args) -> Result<(), String> {
 
     let status = device_query::read_status(&mut link);
     let battery = calibration.as_ref().zip(status.battery_mv).map(|(c, mv)| c.percent(mv));
-    ui_shell::status_table(&status, battery, None, args.verbose);
+    let time = calibration.as_ref().and_then(|c| return saved_estimate(&status, c));
+    ui_shell::status_table(&status, battery, time.as_ref(), args.verbose);
 
     let missing = status.missing();
     if !missing.is_empty() {
         return Err(format!("could not read: {}", missing.join(", ")));
     }
     return Ok(());
+}
+
+/// Battery Time from the saved logs of the current codec, volume and signal.
+fn saved_estimate(s: &device_query::Status, cal: &battery_calibration::Calibration) -> Option<time_left::Estimate> {
+    let (Some(mv), Some(codec), Some(volume), Some(rssi)) = (s.battery_mv, s.codec.as_ref(), s.volume, s.rssi_dbm) else {
+        return None;
+    };
+    let setup = journal::Setup::new(codec, volume.level(), f64::from(rssi));
+    let pool = journal::pool(&journal::dir()?, &setup, f64::from(rssi), cal);
+    let reading = time_left::Reading {
+        mv,
+        pct: cal.percent(mv),
+        codec: codec.clone(),
+        volume: volume.level(),
+        rssi,
+        charge_mode: s.charging.as_ref().is_none_or(|m| return m.0),
+        clock: battery_log::local_time(),
+    };
+    return time_left::TimeLeft::once(reading, pool);
 }
 
 /// Copies complete runs in .\logs to the journal, then takes the newest full run there; without

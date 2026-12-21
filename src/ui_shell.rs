@@ -258,45 +258,45 @@ fn table_text(s: &Status, battery: Option<f64>, time_left: Option<&Estimate>, ve
         ],
     };
     let last = battery_rows.len() - 1;
-    let battery_tree = battery_rows.into_iter().enumerate().map(|(i, (label, value))| {
+    let mut battery_node = vec![("Battery".to_string(), String::new())];
+    battery_node.extend(battery_rows.into_iter().enumerate().map(|(i, (label, value))| {
         let branch = if i == last { "└─" } else { "├─" };
-        (format!("{branch} {label}"), value)
-    });
+        return (format!("{branch} {label}"), value);
+    }));
 
-    let rows: Vec<(String, String)> = [
-        ("Model",           text(&s.model)),
-        ("Firmware",        text(&s.firmware)),
-        ("Codec",           text(&s.codec)),
-        ("Signal",          show(s.rssi_dbm, |db| format!("{db} dBm"))),
-        ("Input Priority",  show(s.priority, |p| priority_text(p).into())),
-        ("USB Audio Class", show(s.usb_class, |u| uac_text(u).into())),
-        ("Volume",          show(s.volume, volume_text)),
-        ("Battery",         String::new()),
-    ]
-    .map(|(l, v)| (l.to_string(), v))
-    .into_iter()
-    .chain(battery_tree)
-    .chain([
-        ("Charging Mode",   show(s.charging, |c| on_off(c.0).into())),
-        ("Car Mode",        show(s.car_mode, |c| on_off(c.0).into())),
-        ("Auto Power Off",  show(s.auto_off, auto_off_text)),
-        ("DAC Filter",      show(s.dac_filter, |f| filter_text(f).into())),
-    ].map(|(l, v)| (l.to_string(), v)))
-    .collect();
+    // One node per setting, the battery tree as one; a dashed rule between nodes.
+    let single = |label: &str, value: String| return vec![(label.to_string(), value)];
+    let nodes: Vec<Vec<(String, String)>> = vec![
+        single("Model",           text(&s.model)),
+        single("Firmware",        text(&s.firmware)),
+        single("Codec",           text(&s.codec)),
+        single("Signal",          show(s.rssi_dbm, |db| format!("{db} dBm"))),
+        single("Input Priority",  show(s.priority, |p| priority_text(p).into())),
+        single("USB Audio Class", show(s.usb_class, |u| uac_text(u).into())),
+        single("Volume",          show(s.volume, volume_text)),
+        battery_node,
+        single("Charging Mode",   show(s.charging, |c| on_off(c.0).into())),
+        single("Car Mode",        show(s.car_mode, |c| on_off(c.0).into())),
+        single("Auto Power Off",  show(s.auto_off, auto_off_text)),
+        single("DAC Filter",      show(s.dac_filter, |f| filter_text(f).into())),
+    ];
 
     let (head_l, head_v) = ("Property", "Value");
-    let lw = rows.iter().map(|(l, _)| l.chars().count()).chain([head_l.len()]).max().unwrap_or(0);
-    let vw = rows.iter().map(|(_, v)| v.chars().count()).chain([head_v.len()]).max().unwrap_or(0);
-    let rule = |l: &str, m: &str, r: &str| format!("{l}{}{m}{}{r}", "─".repeat(lw + 2), "─".repeat(vw + 2));
+    let rows = || return nodes.iter().flatten();
+    let lw = rows().map(|(l, _)| return l.chars().count()).chain([head_l.len()]).max().unwrap_or(0);
+    let vw = rows().map(|(_, v)| return v.chars().count()).chain([head_v.len()]).max().unwrap_or(0);
+    let rule = |l: &str, m: &str, r: &str, line: &str| return format!("{l}{}{m}{}{r}", line.repeat(lw + 2), line.repeat(vw + 2));
 
     let mut out = String::new();
-    let _ = writeln!(out, "{}", rule("┌", "┬", "┐"));
+    let _ = writeln!(out, "{}", rule("┌", "┬", "┐", "─"));
     let _ = writeln!(out, "│ {head_l:<lw$} │ {head_v:<vw$} │");
-    let _ = writeln!(out, "{}", rule("├", "┼", "┤"));
-    for (label, value) in &rows {
-        let _ = writeln!(out, "│ {label:<lw$} │ {value:<vw$} │");
+    for (i, node) in nodes.iter().enumerate() {
+        let _ = writeln!(out, "{}", rule("├", "┼", "┤", if i == 0 { "─" } else { "╌" }));
+        for (label, value) in node {
+            let _ = writeln!(out, "│ {label:<lw$} │ {value:<vw$} │");
+        }
     }
-    let _ = writeln!(out, "{}", rule("└", "┴", "┘"));
+    let _ = writeln!(out, "{}", rule("└", "┴", "┘", "─"));
     return out;
 }
 

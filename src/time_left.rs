@@ -271,9 +271,22 @@ impl TimeLeft {
         self.pool = pool;
     }
 
-    /// The setup of the current log, if it is discharging.
-    pub fn setup(&self) -> Option<Setup> {
-        return self.segment.as_ref().filter(|s| return s.kind == Kind::Discharging).map(Segment::setup);
+    /// The setup of the current log, if it is discharging, and its median signal.
+    pub fn setup(&self) -> Option<(Setup, f64)> {
+        return self.segment.as_ref().filter(|s| return s.kind == Kind::Discharging).map(|s| return (s.setup(), s.signal()));
+    }
+
+    /// Battery Time from one reading and saved logs only, for the status without --live; None
+    /// without saved logs.
+    pub fn once(r: Reading, pool: (f64, f64)) -> Option<Estimate> {
+        let mut est = TimeLeft::new();
+        est.set_pool(pool);
+        est.add(est.start, r);
+        return match est.estimate() {
+            Estimate::Measuring { .. } => None,
+            Estimate::EmptySaved { left, .. } => Some(Estimate::Empty(left)),
+            e => Some(e),
+        };
     }
 
     /// Logs cut so far that qualify, oldest first.
@@ -408,11 +421,12 @@ impl TimeLeft {
                 return Estimate::Full(Duration::from_secs_f64(((100.0 - p) * dt / dp - held).max(0.0)));
             }
             Kind::Discharging => {
+                // Only seen on USB power, with Charging Mode on here.
+                if v >= CHARGED_MV {
+                    return Estimate::AlmostFull;
+                }
                 let (sp, st) = (self.pool.0 + dp, self.pool.1 + dt);
                 if (self.pool.1 <= 0.0 && n < need) || sp <= 0.0 || st <= 0.0 {
-                    if v >= CHARGED_MV {
-                        return Estimate::AlmostFull;
-                    }
                     return Estimate::Measuring { have: n.min(need - 1), need };
                 }
                 let left = Duration::from_secs_f64((p * st / sp - held).max(0.0));
@@ -552,6 +566,22 @@ mod tests {
         let mut est = TimeLeft::new();
         add(&mut est, 0, 100.0, 4258);
         assert!(matches!(est.estimate(), Estimate::AlmostFull));
+        est.set_pool((10.0, 2000.0));
+        assert!(matches!(est.estimate(), Estimate::AlmostFull));
+    }
+
+    #[test]
+    fn one_reading_uses_saved_logs_only() {
+        let pool = (10.0, 2000.0);
+        match TimeLeft::once(reading(50.0, 3800), pool) {
+            Some(Estimate::Empty(d)) => assert!((d.as_secs_f64() - 50.0 / 0.005).abs() < 1e-6),
+            _ => panic!("expected time to empty"),
+        }
+        assert!(TimeLeft::once(reading(50.0, 3800), (0.0, 0.0)).is_none());
+        assert!(matches!(TimeLeft::once(reading(100.0, 4258), pool), Some(Estimate::AlmostFull)));
+        let mut off = reading(100.0, 4237);
+        off.charge_mode = false;
+        assert!(matches!(TimeLeft::once(off, (0.0, 0.0)), Some(Estimate::Stale)));
     }
 
     #[test]

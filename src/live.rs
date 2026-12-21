@@ -99,9 +99,10 @@ pub fn run(link: Link, bt_addr: u64, calibration: Option<&Calibration>, verbose:
                 pooled = None;
             }
             filed.extend(saved);
-            let setup = time_left.setup();
+            let current = time_left.setup();
+            let setup = current.as_ref().map(|(s, _)| return s.clone());
             if pooled.as_ref() != Some(&setup) {
-                time_left.set_pool(setup.as_ref().map_or((0.0, 0.0), |s| return journal::sums(dir, s, cal)));
+                time_left.set_pool(current.as_ref().map_or((0.0, 0.0), |(s, rssi)| return journal::pool(dir, s, *rssi, cal)));
                 pooled = Some(setup);
             }
         }

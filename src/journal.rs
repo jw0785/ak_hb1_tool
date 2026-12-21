@@ -181,6 +181,29 @@ pub fn sums(dir: &Path, setup: &Setup, cal: &Calibration) -> (f64, f64) {
     return sums;
 }
 
+/// Saved logs of a setup, or if it has none, of the neighbouring signal step nearer to `rssi`: one
+/// signal reading wanders about 4 dB (-40..-48 on 2026-12-20, median -44).
+///
+/// $$
+/// \begin{align*}
+/// r & {: \text{signal, dBm}}\\
+/// S(r) & {: \text{signal step holding } r}\\
+/// & \text{-----------------}\\
+/// r' & = \begin{cases} r - 3 & S(r - 3) \ne S(r)\\ r + 3 & \text{otherwise} \end{cases}\\
+/// (\Sigma_p, \Sigma_t) & = \begin{cases} \operatorname{sums}(S(r)) & \Sigma_t(S(r)) > 0\\ \operatorname{sums}(S(r')) & \text{otherwise} \end{cases}
+/// \end{align*}
+/// $$
+pub fn pool(dir: &Path, setup: &Setup, rssi: f64, cal: &Calibration) -> (f64, f64) {
+    let own = sums(dir, setup, cal);
+    if own.1 > 0.0 {
+        return own;
+    }
+    let half = SIGNAL_STEP / 2.0;
+    let below = Setup::new(&setup.codec, setup.volume, rssi - half);
+    let near = if below.signal != setup.signal { below } else { Setup::new(&setup.codec, setup.volume, rssi + half) };
+    return sums(dir, &near, cal);
+}
+
 /// The newest full run (`original` or `full`) in any discharging file, by start time.
 pub fn newest_full_run(dir: &Path) -> Option<Vec<(f64, u16)>> {
     let mut newest: Option<(String, Vec<(f64, u16)>)> = None;
@@ -343,6 +366,17 @@ mod tests {
         let s = setup();
         assert!(file(&dir, &s, Status::Charging, "2027-01-01 10:00:00", rows(5), false).unwrap().is_some());
         assert!(file(&dir, &s, Status::Charging, "2027-01-01 10:00:00", rows(5), false).unwrap().is_none());
+    }
+
+    #[test]
+    fn pool_falls_back_to_the_nearer_signal_step() {
+        let dir = temp_dir("pool");
+        file(&dir, &Setup::new("LDAC", 16, -44.0), Status::Discharging, "2027-01-01 10:00:00", rows(5), false).unwrap();
+        let log = battery_calibration::from_normalized(&(0..100).map(|i| return (30.0 * i as f64, 4100 - 8 * i as u16)).collect::<Vec<_>>()).unwrap();
+        // -42 is in the -42 step, 1 dB from the -48 step; -38 is nearer the -36 step.
+        assert!(pool(&dir, &Setup::new("LDAC", 16, -42.0), -42.0, &log).1 > 0.0);
+        assert_eq!(pool(&dir, &Setup::new("LDAC", 16, -38.0), -38.0, &log).1, 0.0);
+        assert_eq!(pool(&dir, &Setup::new("LDAC", 20, -44.0), -44.0, &log).1, 0.0);
     }
 
     #[test]

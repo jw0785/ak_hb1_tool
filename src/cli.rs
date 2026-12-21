@@ -16,6 +16,7 @@ Settings are applied in the order given, then the status is printed.
 Battery Percentage comes from the newest complete discharge (full charge until the HB1
 shuts off) saved in %APPDATA%\\ak_hb1_tool\\log, not the HB1's own lerp from 3.3 V to 4.2 V.
 Complete --log runs in .\\logs are copied there at start. Re-log as the cell ages.
+Battery Time comes from saved logs of the same codec, volume and signal (see --live).
 
   --mac ADDR          use this address (AA:BB:CC:DD:EE:FF) instead of searching
   --volume N          0-50
