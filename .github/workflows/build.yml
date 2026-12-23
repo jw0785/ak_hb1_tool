@@ -1,0 +1,58 @@
+# Builds the four binaries on every push and pull request; a v* tag also publishes them as a
+# GitHub release. Tests run where the runner can execute the binary (x86_64 Windows, aarch64 macOS).
+name: build
+
+on:
+  push:
+    branches: [master]
+    tags: ['v*']
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  build:
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: windows-latest, target: x86_64-pc-windows-msvc,  name: windows-x86_64,  ext: .exe, run: true }
+          - { os: windows-latest, target: aarch64-pc-windows-msvc, name: windows-aarch64, ext: .exe, run: false }
+          - { os: macos-latest,   target: aarch64-apple-darwin,    name: macos-aarch64,   ext: '',   run: true }
+          - { os: macos-latest,   target: x86_64-apple-darwin,     name: macos-x86_64,    ext: '',   run: false }
+    runs-on: ${{ matrix.os }}
+    steps:
+      - uses: actions/checkout@v7
+      - run: rustup target add ${{ matrix.target }}
+      - if: matrix.run
+        run: cargo test --target ${{ matrix.target }}
+      - run: cargo build --release --target ${{ matrix.target }}
+      - if: matrix.run
+        shell: bash
+        run: target/${{ matrix.target }}/release/ak_hb1_tool${{ matrix.ext }} --help
+      - shell: bash
+        run: |
+          mkdir dist
+          cp target/${{ matrix.target }}/release/ak_hb1_tool${{ matrix.ext }} dist/ak_hb1_tool-${{ matrix.name }}${{ matrix.ext }}
+      - uses: actions/upload-artifact@v7
+        with:
+          name: ak_hb1_tool-${{ matrix.name }}
+          path: dist/*
+          if-no-files-found: error
+
+  release:
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          path: dist
+          merge-multiple: true
+      - env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release create "$GITHUB_REF_NAME" dist/* --repo "$GITHUB_REPOSITORY" --title "$GITHUB_REF_NAME" --generate-notes
