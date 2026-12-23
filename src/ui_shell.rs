@@ -5,18 +5,9 @@
 use std::fmt::Write as _;
 use std::io::Write as _;
 use std::path::Path;
-use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
-use windows::core::BOOL;
-use windows::Win32::Foundation::HANDLE;
-use windows::Win32::System::Console::{
-    FlushConsoleInputBuffer, GetConsoleMode, GetNumberOfConsoleInputEvents, GetStdHandle, ReadConsoleInputW,
-    SetConsoleCtrlHandler, SetConsoleMode, CONSOLE_MODE, ENABLE_ECHO_INPUT, ENABLE_LINE_INPUT,
-    ENABLE_PROCESSED_INPUT, ENABLE_VIRTUAL_TERMINAL_PROCESSING, INPUT_RECORD, KEY_EVENT, STD_INPUT_HANDLE,
-    STD_OUTPUT_HANDLE,
-};
-
+use crate::_platform::Console;
 use crate::battery_log;
 use crate::cli;
 use crate::device_control::Change;
@@ -26,11 +17,11 @@ use crate::settings::*;
 use crate::time_left::{self, Estimate};
 
 pub fn help() {
-    println!("{}", cli::USAGE);
+    println!("{}", cli::usage());
 }
 
 pub fn arg_error(msg: &str) {
-    eprintln!("{msg}\n\n{}", cli::USAGE);
+    eprintln!("{msg}\n\n{}", cli::usage());
 }
 
 pub fn error(msg: &str) {
@@ -48,12 +39,14 @@ pub fn scanning() {
     eprintln!("scanning paired devices...");
 }
 
-/// `confident` = the name contains "HB1"; otherwise only the CSR VID/PID matched.
+/// `confident` = CSR VID/PID and "HB1" in the name; otherwise only one of them matched.
 pub fn found_device(dev: &DeviceInfo, confident: bool) {
     if confident {
         eprintln!("found HB1 device");
-    } else {
+    } else if dev.vid.is_some() {
         eprintln!("no 'HB1' in name, but CSR VID/PID matched");
+    } else {
+        eprintln!("VID/PID unreadable, but 'HB1' in name");
     }
     eprintln!("  name: {}", dev.name);
     eprintln!("  MAC:  {}", dev.mac_string());
@@ -132,51 +125,19 @@ pub fn status_table(s: &Status, battery: Option<f64>, time_left: Option<&Estimat
 /// Live mode's screen: the alternate screen buffer, redrawn in place.
 /// Dropping it switches back, so the shell looks as it did before.
 pub struct LiveScreen {
-    out: HANDLE,
-    mode: CONSOLE_MODE,
-    /// Keyboard and its mode before live mode; None when input is redirected.
-    input: Option<(HANDLE, CONSOLE_MODE)>,
-}
-
-static STOP: AtomicBool = AtomicBool::new(false);
-
-unsafe extern "system" fn on_ctrl(_event: u32) -> BOOL {
-    STOP.store(true, Ordering::SeqCst);
-    return BOOL::from(true);
+    console: Console,
 }
 
 impl LiveScreen {
     pub fn enter() -> Result<LiveScreen, String> {
-        let not_terminal = |_: windows::core::Error| "--live needs a terminal, not redirected output".to_string();
-        let (out, mode) = unsafe {
-            let out = GetStdHandle(STD_OUTPUT_HANDLE).map_err(not_terminal)?;
-            let mut mode = CONSOLE_MODE(0);
-            GetConsoleMode(out, &mut mode).map_err(not_terminal)?;
-            SetConsoleMode(out, mode | ENABLE_VIRTUAL_TERMINAL_PROCESSING).map_err(|e| format!("console: {e}"))?;
-            SetConsoleCtrlHandler(Some(on_ctrl), true).map_err(|e| format!("console: {e}"))?;
-            (out, mode)
-        };
-        // Keys one at a time, unechoed. Ctrl+C becomes a key instead of a signal, so a batch file
-        // running this doesn't ask "Terminate batch job (Y/N)?".
-        let input = unsafe {
-            GetStdHandle(STD_INPUT_HANDLE).ok().and_then(|h| {
-                let mut m = CONSOLE_MODE(0);
-                GetConsoleMode(h, &mut m).ok()?;
-                SetConsoleMode(h, m & !(ENABLE_PROCESSED_INPUT | ENABLE_LINE_INPUT | ENABLE_ECHO_INPUT)).ok()?;
-                return Some((h, m));
-            })
-        };
-        STOP.store(false, Ordering::SeqCst);
+        let console = Console::enter()?;
         emit("\x1b[?1049h\x1b[?25l");
-        return Ok(LiveScreen { out, mode, input });
+        return Ok(LiveScreen { console });
     }
 
-    /// q, Esc or Ctrl+C was pressed, or Ctrl+Break, or the window is closing.
+    /// q, Esc or Ctrl+C was pressed, or the window is closing.
     pub fn stop_requested(&self) -> bool {
-        if self.input.is_some_and(|(h, _)| quit_pressed(h)) {
-            STOP.store(true, Ordering::SeqCst);
-        }
-        return STOP.load(Ordering::SeqCst);
+        return self.console.stop_requested();
     }
 
     /// `table`: None until the first reading.
@@ -195,40 +156,9 @@ impl LiveScreen {
 }
 
 impl Drop for LiveScreen {
+    /// Switches back first; the console's own mode is restored after, when it drops.
     fn drop(&mut self) {
         emit("\x1b[?25h\x1b[?1049l");
-        unsafe {
-            let _ = SetConsoleCtrlHandler(Some(on_ctrl), false);
-            let _ = SetConsoleMode(self.out, self.mode);
-            if let Some((h, m)) = self.input {
-                let _ = FlushConsoleInputBuffer(h);
-                let _ = SetConsoleMode(h, m);
-            }
-        }
-    }
-}
-
-/// Reads every pending key; true if q, Q, Esc or Ctrl+C is among them. Never waits.
-fn quit_pressed(input: HANDLE) -> bool {
-    let mut quit = false;
-    loop {
-        let mut pending = 0u32;
-        if unsafe { GetNumberOfConsoleInputEvents(input, &mut pending) }.is_err() || pending == 0 {
-            return quit;
-        }
-        let mut records = [INPUT_RECORD::default(); 16];
-        let mut read = 0u32;
-        if unsafe { ReadConsoleInputW(input, &mut records, &mut read) }.is_err() {
-            return quit;
-        }
-        for r in &records[..read as usize] {
-            if u32::from(r.EventType) != KEY_EVENT {
-                continue;
-            }
-            let key = unsafe { r.Event.KeyEvent };
-            let ch = unsafe { key.uChar.UnicodeChar };
-            quit |= key.bKeyDown.as_bool() && matches!(ch, 0x71 | 0x51 | 0x1B | 0x03);
-        }
     }
 }
 

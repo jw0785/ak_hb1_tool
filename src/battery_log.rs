@@ -9,9 +9,7 @@ use std::path::Path;
 use std::thread::sleep;
 use std::time::{Duration, Instant};
 
-use windows::Win32::System::Power::{SetThreadExecutionState, ES_CONTINUOUS, ES_SYSTEM_REQUIRED};
-use windows::Win32::System::SystemInformation::GetLocalTime;
-
+use crate::_platform::{self, KeepAwake};
 use crate::battery_calibration;
 use crate::device_query::{self, BatterySample};
 use crate::gaia::Link;
@@ -154,29 +152,6 @@ fn csv_row(time: &str, elapsed: Duration, s: &BatterySample) -> String {
 
 /// "2026-12-20 14:03:05", local time.
 pub fn local_time() -> String {
-    let t = unsafe { GetLocalTime() };
-    format!(
-        "{:04}-{:02}-{:02} {:02}:{:02}:{:02}",
-        t.wYear, t.wMonth, t.wDay, t.wHour, t.wMinute, t.wSecond
-    )
-}
-
-/// Keeps Windows from sleeping while the log runs. The screen may still turn off.
-struct KeepAwake;
-
-impl KeepAwake {
-    fn start() -> KeepAwake {
-        unsafe {
-            SetThreadExecutionState(ES_CONTINUOUS | ES_SYSTEM_REQUIRED);
-        }
-        KeepAwake
-    }
-}
-
-impl Drop for KeepAwake {
-    fn drop(&mut self) {
-        unsafe {
-            SetThreadExecutionState(ES_CONTINUOUS);
-        }
-    }
+    let [y, mo, d, h, mi, s] = _platform::local_clock();
+    return format!("{y:04}-{mo:02}-{d:02} {h:02}:{mi:02}:{s:02}");
 }

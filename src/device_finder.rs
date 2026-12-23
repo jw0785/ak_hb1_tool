@@ -1,5 +1,4 @@
-use std::mem;
-use windows::Win32::Devices::Bluetooth::*;
+use crate::_platform;
 
 const CSR_VID: u32 = 0x000A;
 const CSR_PID: u32 = 0xFFFF;
@@ -15,6 +14,7 @@ pub fn mac_to_u64(mac: &str) -> Option<u64> {
     })
 }
 
+/// A paired device. `vid`/`pid`: None when the system has no Device ID record for it.
 pub struct DeviceInfo {
     pub addr: u64,
     pub name: String,
@@ -28,6 +28,14 @@ impl DeviceInfo {
         format!("{:02X}:{:02X}:{:02X}:{:02X}:{:02X}:{:02X}",
             b[2], b[3], b[4], b[5], b[6], b[7])
     }
+
+    fn csr(&self) -> bool {
+        return self.vid == Some(CSR_VID) && self.pid == Some(CSR_PID);
+    }
+
+    fn named_hb1(&self) -> bool {
+        return self.name.to_lowercase().contains("hb1");
+    }
 }
 
 pub enum FindResult {
@@ -36,118 +44,21 @@ pub enum FindResult {
     NotFound,
 }
 
+/// Confident: CSR VID/PID and "hb1" in the name. Uncertain: CSR VID/PID only, or "hb1" in
+/// the name when the VID/PID can't be read.
 pub fn find_device() -> FindResult {
-    let devices = match list_paired() {
-        Some(d) => d,
-        None => return FindResult::NotFound,
+    let mut devices = _platform::paired_devices();
+    let mut take = |pick: &dyn Fn(&DeviceInfo) -> bool| {
+        return devices.iter().position(pick).map(|i| return devices.swap_remove(i));
     };
-
-    // tier 1: VID/PID match + name contains "hb1"
-    for dev in &devices {
-        if dev.name.to_lowercase().contains("hb1") {
-            return FindResult::Confident(DeviceInfo {
-                addr: dev.addr, name: dev.name.clone(),
-                vid: dev.vid, pid: dev.pid,
-            });
-        }
+    if let Some(dev) = take(&|d| return d.csr() && d.named_hb1()) {
+        return FindResult::Confident(dev);
     }
-
-    // tier 2: VID/PID matched but no name match — could still be it
-    if let Some(dev) = devices.first() {
-        return FindResult::Uncertain(DeviceInfo {
-            addr: dev.addr, name: dev.name.clone(),
-            vid: dev.vid, pid: dev.pid,
-        });
+    if let Some(dev) = take(&|d| return d.csr()) {
+        return FindResult::Uncertain(dev);
     }
-
-    // tier 3: nothing matched
-    FindResult::NotFound
-}
-
-fn list_paired() -> Option<Vec<DeviceInfo>> {
-    let mut results = Vec::new();
-    unsafe {
-        let mut params: BLUETOOTH_DEVICE_SEARCH_PARAMS = mem::zeroed();
-        params.dwSize = mem::size_of::<BLUETOOTH_DEVICE_SEARCH_PARAMS>() as u32;
-        params.fReturnAuthenticated = true.into();
-        params.fReturnConnected = true.into();
-        params.fReturnRemembered = true.into();
-
-        let mut info: BLUETOOTH_DEVICE_INFO = mem::zeroed();
-        info.dwSize = mem::size_of::<BLUETOOTH_DEVICE_INFO>() as u32;
-
-        let handle = match BluetoothFindFirstDevice(&params, &mut info) {
-            Ok(h) => h,
-            Err(_) => return None,
-        };
-
-        loop {
-            let bt_addr = info.Address.Anonymous.ullLong;
-            let name = String::from_utf16_lossy(&info.szName)
-                .trim_end_matches('\0')
-                .to_string();
-            let (vid, pid) = read_vid_pid(bt_addr);
-
-            if vid == Some(CSR_VID) && pid == Some(CSR_PID) {
-                results.push(DeviceInfo { addr: bt_addr, name, vid, pid });
-            }
-
-            if BluetoothFindNextDevice(handle, &mut info).is_err() {
-                break;
-            }
-        }
-        let _ = BluetoothFindDeviceClose(handle);
+    if let Some(dev) = take(&|d| return d.vid.is_none() && d.named_hb1()) {
+        return FindResult::Uncertain(dev);
     }
-
-    if results.is_empty() { None } else { Some(results) }
-}
-
-fn read_vid_pid(bt_addr: u64) -> (Option<u32>, Option<u32>) {
-    let addr_hex = format!("{:012x}", bt_addr);
-    let reg_path = format!(
-        "SYSTEM\\CurrentControlSet\\Services\\BTHPORT\\Parameters\\Devices\\{}",
-        addr_hex
-    );
-
-    let hkey = windows::Win32::System::Registry::HKEY_LOCAL_MACHINE;
-    let mut key_handle = windows::Win32::System::Registry::HKEY::default();
-
-    let status = unsafe {
-        windows::Win32::System::Registry::RegOpenKeyExA(
-            hkey,
-            windows::core::PCSTR::from_raw(format!("{reg_path}\0").as_ptr()),
-            Some(0),
-            windows::Win32::System::Registry::KEY_READ,
-            &mut key_handle,
-        )
-    };
-
-    if status.is_err() {
-        return (None, None);
-    }
-
-    let vid = read_reg_dword(key_handle, "VID");
-    let pid = read_reg_dword(key_handle, "PID");
-    unsafe {
-        let _ = windows::Win32::System::Registry::RegCloseKey(key_handle);
-    }
-
-    (vid, pid)
-}
-
-fn read_reg_dword(key: windows::Win32::System::Registry::HKEY, name: &str) -> Option<u32> {
-    let mut value: u32 = 0;
-    let mut size: u32 = mem::size_of::<u32>() as u32;
-    let mut kind = windows::Win32::System::Registry::REG_VALUE_TYPE::default();
-    let status = unsafe {
-        windows::Win32::System::Registry::RegQueryValueExA(
-            key,
-            windows::core::PCSTR::from_raw(format!("{name}\0").as_ptr()),
-            Some(std::ptr::null_mut()),
-            Some(&mut kind),
-            Some(&mut value as *mut u32 as *mut u8),
-            Some(&mut size),
-        )
-    };
-    if status.is_ok() { Some(value) } else { None }
+    return FindResult::NotFound;
 }

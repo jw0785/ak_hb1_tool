@@ -3,19 +3,21 @@
 use std::path::PathBuf;
 use std::time::Duration;
 
+use crate::_platform;
 use crate::device_control::Change;
 use crate::device_finder;
 use crate::settings::*;
 
-pub const USAGE: &str = "\
+/// {journal} and {logs} are filled in by usage().
+const USAGE: &str = "\
 usage: ak_hb1_tool [--mac ADDR] [SETTING...] [-v] [--live | --power-off | --log FILE [--interval SEC]]
 
 With no settings, finds the paired HB1 and prints its status.
 Settings are applied in the order given, then the status is printed.
 
 Battery Percentage comes from the newest complete discharge (full charge until the HB1
-shuts off) saved in %APPDATA%\\ak_hb1_tool\\log, not the HB1's own lerp from 3.3 V to 4.2 V.
-Complete --log runs in .\\logs are copied there at start. Re-log as the cell ages.
+shuts off) saved in {journal}, not the HB1's own lerp from 3.3 V to 4.2 V.
+Complete --log runs in {logs} are copied there at start. Re-log as the cell ages.
 Battery Time comes from saved logs of the same codec, volume and signal (see --live).
 
   --mac ADDR          use this address (AA:BB:CC:DD:EE:FF) instead of searching
@@ -32,16 +34,21 @@ Battery Time comes from saved logs of the same codec, volume and signal (see --l
                       Empty in or Full in once the battery reading has changed 4 times
                       (Empty in at once from saved logs of the same codec, volume and
                       signal), N/A on USB with Charging Mode Off. Each stretch of 4 or
-                      more changes is saved to %APPDATA%\\ak_hb1_tool\\log
+                      more changes is saved to {journal}
   --power-off         turn the HB1 off after any settings; no status is printed
   --log FILE          after any settings, read the battery repeatedly and append each
                       reading to FILE (CSV) until the HB1 stops answering for 5 minutes;
-                      keeps Windows from sleeping. For calibration: start full, unplug,
-                      keep music playing; a complete run is saved to
-                      %APPDATA%\\ak_hb1_tool\\log
+                      keeps the computer from sleeping. For calibration: start full,
+                      unplug, keep music playing; a complete run is saved to
+                      {journal}
   --interval SEC      seconds between --log readings, 5-3600 (default 30)
   -v, --verbose       also show the HB1's own Reported Percentage
   -h, --help          show this help";
+
+/// The help text, with this platform's folders.
+pub fn usage() -> String {
+    return USAGE.replace("{journal}", _platform::JOURNAL_SHOWN).replace("{logs}", _platform::LOGS_SHOWN);
+}
 
 #[derive(Default)]
 pub struct Args {

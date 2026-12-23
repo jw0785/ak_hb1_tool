@@ -1,3 +1,4 @@
+mod _platform;
 mod battery_calibration;
 mod battery_log;
 mod cli;

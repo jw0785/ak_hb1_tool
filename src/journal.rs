@@ -1,4 +1,5 @@
-//! Per-setup logs of discharging and charging, kept in %APPDATA%\ak_hb1_tool\log.
+//! Per-setup logs of discharging and charging, kept in the log folder under the app's data
+//! folder (_platform::data_dir).
 //!
 //! One file per setup and status, `{codec}_{volume}_{signal}_{status}.csv`, with the columns
 //! `log,time_s,mv,percent`:
@@ -11,6 +12,7 @@
 use std::fs;
 use std::path::{Path, PathBuf};
 
+use crate::_platform;
 use crate::battery_calibration::{self, Calibration};
 use crate::battery_log;
 
@@ -50,9 +52,9 @@ pub struct Log {
     pub rows: Vec<(f64, u16, f64)>,
 }
 
-/// %APPDATA%\ak_hb1_tool\log.
+/// The log folder under the app's data folder.
 pub fn dir() -> Option<PathBuf> {
-    return std::env::var_os("APPDATA").map(|d| return PathBuf::from(d).join("ak_hb1_tool").join("log"));
+    return _platform::data_dir().map(|d| return d.join("log"));
 }
 
 fn path(dir: &Path, setup: &Setup, status: Status) -> PathBuf {

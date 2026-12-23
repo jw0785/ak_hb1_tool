@@ -49,4 +49,4 @@ try to adjust the codec and volume level to ideal value,
 then run with `--live` from fully charged to fully drained to establish a battery profile,
 which enables immidiate *estimated remaining battery life* without live profiling
 
-profiles can be migrated from `$env:appdata` to other machines
+profiles can be migrated from `$env:appdata\ak_hb1_tool` or `~/Library/Application Support/ak_hb1_tool` to other machines
