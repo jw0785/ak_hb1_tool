@@ -41,14 +41,14 @@ impl Known {
     }
 }
 
-pub fn run(link: Link, bt_addr: u64, calibration: Option<&Calibration>, verbose: bool) -> Result<(), String> {
+pub fn run(link: Link, bt_addr: u64, calibration: &Calibration, verbose: bool) -> Result<(), String> {
     let screen = LiveScreen::enter()?;
     let journal = journal::dir();
     let mut link = Some(link);
     let mut time_left = TimeLeft::new();
     let mut pooled: Option<Option<Setup>> = None;
     let mut known = Known { codec: "unknown".into(), volume: 0, rssi: 0, charge_mode: true };
-    let mut last: Option<(Status, Option<f64>)> = None;
+    let mut last: Option<(Status, f64)> = None;
     let mut note = String::new();
     let mut filed: Vec<String> = Vec::new();
 
@@ -69,21 +69,19 @@ pub fn run(link: Link, bt_addr: u64, calibration: Option<&Calibration>, verbose:
             match status.battery_mv {
                 Some(mv) => {
                     known.update(&status);
-                    let battery = calibration.map(|c| return c.percent(mv));
-                    if let Some(pct) = battery {
-                        let reading = Reading {
-                            mv,
-                            pct,
-                            codec: known.codec.clone(),
-                            volume: known.volume,
-                            rssi: known.rssi,
-                            charge_mode: known.charge_mode,
-                            clock: local_time(),
-                        };
-                        time_left.add(read_at, reading);
-                    }
+                    let pct = calibration.percent(mv);
+                    let reading = Reading {
+                        mv,
+                        pct,
+                        codec: known.codec.clone(),
+                        volume: known.volume,
+                        rssi: known.rssi,
+                        charge_mode: known.charge_mode,
+                        clock: local_time(),
+                    };
+                    time_left.add(read_at, reading);
                     note.clear();
-                    last = Some((status, battery));
+                    last = Some((status, pct));
                 }
                 None => {
                     link = None;
@@ -93,7 +91,7 @@ pub fn run(link: Link, bt_addr: u64, calibration: Option<&Calibration>, verbose:
             }
         }
 
-        if let (Some(dir), Some(cal)) = (&journal, calibration) {
+        if let Some(dir) = &journal {
             let saved = file_closed(dir, &mut time_left);
             if !saved.is_empty() {
                 pooled = None;
@@ -102,13 +100,13 @@ pub fn run(link: Link, bt_addr: u64, calibration: Option<&Calibration>, verbose:
             let current = time_left.setup();
             let setup = current.as_ref().map(|(s, _)| return s.clone());
             if pooled.as_ref() != Some(&setup) {
-                time_left.set_pool(current.as_ref().map_or((0.0, 0.0), |(s, rssi)| return journal::pool(dir, s, *rssi, cal)));
+                time_left.set_pool(current.as_ref().map_or((0.0, 0.0), |(s, rssi)| return journal::pool(dir, s, *rssi, calibration)));
                 pooled = Some(setup);
             }
         }
 
         let estimate = time_left.estimate();
-        let table = last.as_ref().map(|(s, b)| return (s, *b, b.map(|_| return &estimate)));
+        let table = last.as_ref().map(|(s, pct)| return (s, Some(*pct), Some(&estimate)));
         let shown = if note.is_empty() { filed.last().map_or("", |f| return f.as_str()) } else { note.as_str() };
         screen.draw(&local_time(), table, verbose, shown);
 
@@ -118,9 +116,9 @@ pub fn run(link: Link, bt_addr: u64, calibration: Option<&Calibration>, verbose:
     }
 
     drop(screen);
-    if let Some((s, battery)) = &last {
+    if let Some((s, pct)) = &last {
         let estimate = time_left.estimate();
-        ui_shell::status_table(s, *battery, battery.map(|_| return &estimate), verbose);
+        ui_shell::status_table(s, Some(*pct), Some(&estimate), verbose);
     }
     time_left.finish();
     if let Some(dir) = &journal {

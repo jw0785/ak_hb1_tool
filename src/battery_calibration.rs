@@ -1,4 +1,5 @@
-//! Real battery percentage, from a full discharge logged with --log or --live.
+//! Real battery percentage, from a full discharge logged with --log or --live, or the built-in
+//! reference discharge on a computer without one.
 //! The HB1's own figure is a lerp from 3.3 V to 4.2 V, which ignores the cell's curve.
 
 use std::fs;
@@ -23,6 +24,9 @@ const GAP_STEPS: f64 = 3.0;
 /// (straight lines between hold points: 5.4%; the hold points as control points: 4.1%); 50
 /// drifted 4.8% from the hold points instead of 3.4%.
 const SPACING_MV: f64 = 25.0;
+/// The 2026-12-20 full discharge (LDAC, volume 16, about -44 dBm) as the journal stores it:
+/// time from 0 in s, mV.
+const REFERENCE: &str = include_str!("reference_discharge.csv");
 
 /// Voltage-to-percentage curve from one reference discharge.
 pub struct Calibration {
@@ -46,6 +50,19 @@ pub fn load(dir: &Path) -> Option<Calibration> {
         .filter_map(|text| from_csv(&text))
         .max_by_key(|(end, _)| *end)
         .map(|(_, calibration)| calibration);
+}
+
+/// Curve from the built-in reference discharge, for a computer with no full run of its own.
+pub fn reference() -> Calibration {
+    let rows: Vec<(f64, u16)> = REFERENCE
+        .lines()
+        .skip(1)
+        .filter_map(|line| {
+            let (t, mv) = line.split_once(',')?;
+            return Some((t.parse().ok()?, mv.parse().ok()?));
+        })
+        .collect();
+    return from_normalized(&rows).expect("the reference discharge is a full run");
 }
 
 impl Calibration {
@@ -361,6 +378,17 @@ mod tests {
             .collect();
         let (_, cal) = from_csv(&format!("{HEADER}\n{csv}")).expect("complete run");
         assert_eq!(cal.total, 3030.0);
+    }
+
+    #[test]
+    fn reference_curve_covers_the_whole_run() {
+        let cal = reference();
+        assert_eq!(cal.total, 18998.0);
+        assert_eq!(cal.percent(4200), 100.0);
+        assert_eq!(cal.percent(3200), 0.0);
+        for mv in 3200..4300u16 {
+            assert!(cal.percent(mv) >= cal.percent(mv - 1), "{mv}");
+        }
     }
 
     #[test]

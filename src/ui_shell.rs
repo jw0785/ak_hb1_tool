@@ -114,7 +114,7 @@ pub fn filed(msg: &str) {
     eprintln!("{msg}");
 }
 
-/// `battery`: calibrated percentage, None = no calibration, show the HB1's own figure.
+/// `battery`: calibrated percentage, None = no voltage reading, show the HB1's own figure.
 /// `time_left`: live mode only.
 /// `verbose`: also show the HB1's own figure next to the calibrated one.
 pub fn status_table(s: &Status, battery: Option<f64>, time_left: Option<&Estimate>, verbose: bool) {

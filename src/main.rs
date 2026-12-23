@@ -85,12 +85,12 @@ fn run(args: &cli::Args) -> Result<(), String> {
     let calibration = load_calibration();
 
     if args.live {
-        return live::run(link, bt_addr, calibration.as_ref(), args.verbose);
+        return live::run(link, bt_addr, &calibration, args.verbose);
     }
 
     let status = device_query::read_status(&mut link);
-    let battery = calibration.as_ref().zip(status.battery_mv).map(|(c, mv)| c.percent(mv));
-    let time = calibration.as_ref().and_then(|c| return saved_estimate(&status, c));
+    let battery = status.battery_mv.map(|mv| return calibration.percent(mv));
+    let time = saved_estimate(&status, &calibration);
     ui_shell::status_table(&status, battery, time.as_ref(), args.verbose);
 
     let missing = status.missing();
@@ -120,16 +120,19 @@ fn saved_estimate(s: &device_query::Status, cal: &battery_calibration::Calibrati
 }
 
 /// Copies complete runs in .\logs to the journal, then takes the newest full run there; without
-/// a journal, the newest complete run in .\logs.
-fn load_calibration() -> Option<battery_calibration::Calibration> {
+/// one, the newest complete run in .\logs; without that, the built-in reference discharge.
+fn load_calibration() -> battery_calibration::Calibration {
     let logs = Path::new(battery_calibration::LOG_DIR);
-    let Some(dir) = journal::dir() else {
-        return battery_calibration::load(logs);
+    let own = match journal::dir() {
+        Some(dir) => {
+            for msg in journal::import_dir(&dir, logs) {
+                ui_shell::filed(&msg);
+            }
+            journal::newest_full_run(&dir).and_then(|rows| return battery_calibration::from_normalized(&rows))
+        }
+        None => None,
     };
-    for msg in journal::import_dir(&dir, logs) {
-        ui_shell::filed(&msg);
-    }
-    return journal::newest_full_run(&dir)
-        .and_then(|rows| return battery_calibration::from_normalized(&rows))
-        .or_else(|| return battery_calibration::load(logs));
+    return own
+        .or_else(|| return battery_calibration::load(logs))
+        .unwrap_or_else(battery_calibration::reference);
 }

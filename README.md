@@ -7,6 +7,7 @@ tested on 1.0.0 firmware
 - only 1 control connection at a time, close phone apps before using this util on pc.
 - battery settling when unplug with `--charging off` will give initial inaccurate battery reading and time estimation
 - minor drift from profiled battery discharge curve could happen as battery ages
+- a machine without a full run of its own uses the builtin discharge curve for the percentage
 
 ## preview
 
